@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>ORBIT HOP ARCADE</title>
+<style>
+:root{--cyan:#00f5ff;--pink:#ff2a85;--gold:#ffd166;--bg:#060814}
+*{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:system-ui,Arial;color:#f4f7ff;touch-action:none}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:fixed;inset:0 0 auto;display:flex;justify-content:space-between;align-items:flex-start;padding:14px 16px;pointer-events:none;z-index:3}
+#score{font-size:32px;font-weight:900;text-shadow:0 0 15px #00f5ff}
+#best,#level{font-size:12px;letter-spacing:2px;color:#aab5d0}
+.tools{display:flex;gap:8px;pointer-events:auto}
+.tools button,.smallbtn{border:1px solid #ffffff38;background:#101a38cc;color:white;border-radius:14px;padding:10px 12px;font-size:16px}
+.overlay{position:fixed;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:#050817b9;backdrop-filter:blur(8px)}
+.overlay.hide{display:none}
+h1{font-size:clamp(42px,11vw,70px);font-weight:1000;letter-spacing:5px;background:linear-gradient(120deg,#00f5ff,#fff,#ff2a85);color:transparent;background-clip:text;text-shadow:0 0 30px #00f5ff55}
+.sub{max-width:340px;line-height:1.55;color:#c4cce2;margin:12px 0 24px}
+.mainbtn{border:0;border-radius:999px;padding:16px 42px;background:linear-gradient(100deg,#00eaff,#7bffff);color:#06101d;font-size:19px;font-weight:900;letter-spacing:2px;box-shadow:0 0 30px #00f5ff77}
+.stats{display:flex;gap:14px;margin:12px 0 24px}
+.stat{min-width:110px;padding:14px;border:1px solid #ffffff26;border-radius:16px;background:#ffffff0c}
+.stat b{display:block;font-size:25px;color:#00f5ff}
+.stat span{font-size:11px;letter-spacing:2px;color:#aab5d0}
+#toast{position:fixed;top:105px;left:50%;transform:translateX(-50%);color:#ffd166;font-weight:900;letter-spacing:2px;opacity:0;transition:opacity .2s;z-index:4;pointer-events:none}
+#toast.show{opacity:1}
+#help{position:fixed;bottom:12px;left:0;right:0;text-align:center;color:#8e9ab8;font-size:11px;pointer-events:none;z-index:2}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div><div id="score">0</div><div id="best">BEST 0</div><div id="level">LEVEL 1</div></div>
+  <div class="tools">
+    <button id="sound" aria-label="Toggle sound">🔊</button>
+    <button id="full" aria-label="Fullscreen">⛶</button>
+    <button id="pause" aria-label="Pause">Ⅱ</button>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="start" class="overlay">
+  <h1>ORBIT HOP</h1>
+  <p class="sub">Tap PLAY, then tap anywhere to launch from a planet. Land on the next planet, collect golden stardust and avoid the glowing hazards!</p>
+  <button class="mainbtn" id="play">PLAY</button>
+  <p class="sub" style="font-size:12px;margin-top:18px">One-tap controls • Mobile & Desktop</p>
+</div>
+<div id="over" class="overlay hide">
+  <h1 style="font-size:clamp(34px,9vw,56px)">GAME OVER</h1>
+  <div class="stats"><div class="stat"><span>SCORE</span><b id="final">0</b></div><div class="stat"><span>BEST</span><b id="record">0</b></div></div>
+  <button class="mainbtn" id="again">PLAY AGAIN</button>
+</div>
+<div id="paused" class="overlay hide">
+  <h1 style="font-size:48px">PAUSED</h1><p class="sub">Take a break, then continue.</p>
+  <button class="mainbtn" id="resume">RESUME</button>
+</div>
+<div id="help">TAP TO HOP • COLLECT ✦ • AVOID HAZARDS</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=innerWidth,H=innerHeight,D=1;
+function resize(){W=innerWidth;H=innerHeight;D=Math.min(devicePixelRatio||1,2);canvas.width=W*D;canvas.height=H*D;ctx.setTransform(D,0,0,D,0,0)}
+addEventListener('resize',resize);resize();
+const palettes=[['#00f5ff','#0077b6'],['#ff2a85','#8f1152'],['#9d4edd','#4b1d75'],['#38ef7d','#11998e'],['#ff9f1c','#c44900']];
+let mode='start',score=0,best=Number(localStorage.getItem('orbit_hop_best')||0),level=1,muted=false,audio=null;
+$('best').textContent='BEST '+best;
+let stars=[],planets=[],gems=[],particles=[],player={},camera=0,last=0,combo=0;
+function sound(freq=440,dur=.12,type='sine'){
+ if(muted)return;
+ try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();
+ const o=audio.createOscillator(),g=audio.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(.08,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+dur);o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+dur)}catch(e){}
+}
+function initStars(){stars=Array.from({length:110},()=>({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.5+.3,a:Math.random()*.6+.2}))}
+function makePlanet(i,prev){
+ const diff=Math.min(i/35,1),r=25+Math.random()*12,orb=r+23;
+ let x=W/2,y=H*.68;
+ if(prev){y=prev.y-(145+Math.random()*45+diff*35);x=Math.max(orb+18,Math.min(W-orb-18,prev.x+(Math.random()*2-1)*Math.min(W*.4,165)));if(Math.abs(x-prev.x)<38)x=Math.max(orb+18,Math.min(W-orb-18,x+(x<W/2?65:-65)))}
+ const pal=palettes[i%palettes.length],hazard=i>3&&Math.random()<.24+diff*.42;
+ const p={i,x,y,r,orb,pal,ang:Math.random()*6.28,spin:(Math.random()<.5?-1:1)*(2.1+diff*1.4),hazard:hazard?1:0,hazang:Math.random()*6.28,hazspin:Math.random()<.5?1.4:-1.4};
+ if(prev&&Math.random()<.75)gems.push({x:(prev.x+x)/2+(Math.random()-.5)*25,y:(prev.y+y)/2,got:false,phase:Math.random()*6.28});
+ return p
+}
+function reset(){
+ score=0;combo=0;level=1;camera=0;gems=[];particles=[];planets=[];initStars();
+ planets.push(makePlanet(0,null));planets[0].x=W/2;planets[0].y=H*.68;
+ for(let i=1;i<10;i++)planets.push(makePlanet(i,planets[i-1]));
+ const p=planets[0];player={x:p.x,y:p.y-p.orb,vx:0,vy:0,orbit:p,angle:-Math.PI/2,flying:false};
+ updateHud()
+}
+function updateHud(){$('score').textContent=score;$('best').textContent='BEST '+best;$('level').textContent='LEVEL '+level}
+function start(){sound(620);reset();mode='play';$('start').classList.add('hide');$('over').classList.add('hide');$('paused').classList.add('hide');$('pause').textContent='Ⅱ'}
+function launch(){if(mode!=='play'||player.flying||!player.orbit)return;const p=player.orbit,a=player.angle+(p.spin>=0?Math.PI/2:-Math.PI/2),v=570;player.vx=Math.cos(a)*v;player.vy=Math.sin(a)*v;player.flying=true;player.orbit=null;sound(520,.14,'triangle')}
+function end(){if(mode!=='play')return;mode='over';sound(100,.35,'sawtooth');if(score>best){best=score;localStorage.setItem('orbit_hop_best',best)}$('final').textContent=score;$('record').textContent=best;$('over').classList.remove('hide');updateHud()}
+function pause(){if(mode==='play'){mode='paused';$('paused').classList.remove('hide')}else if(mode==='paused'){mode='play';$('paused').classList.add('hide');last=performance.now()}}
+$('play').onclick=start;$('again').onclick=start;$('pause').onclick=pause;$('resume').onclick=pause;
+$('sound').onclick=()=>{muted=!muted;$('sound').textContent=muted?'🔇':'🔊';if(!muted)sound(700)};
+$('full').onclick=()=>{if(!document.fullscreenElement){document.documentElement.requestFullscreen?.()}else{document.exitFullscreen?.()}};
+canvas.addEventListener('pointerdown',e=>{if(mode==='play')launch()});
+addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='ArrowUp'){e.preventDefault();if(mode==='start'||mode==='over')start();else launch()}if(e.code==='Escape'&&mode==='play')pause()});
+function toast(t){$('toast').textContent=t;$('toast').classList.add('show');setTimeout(()=>$('toast').classList.remove('show'),650)}
+function burst(x,y,color,n=12){for(let i=0;i<n;i++){let a=Math.random()*6.28,s=50+Math.random()*180;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:1,color})}}
+function update(dt){
+ for(const p of planets){p.ang+=p.spin*dt;p.hazang+=p.hazspin*dt}
+ if(player.orbit){const p=player.orbit;player.angle+=p.spin*dt;player.x=p.x+Math.cos(player.angle)*p.orb;player.y=p.y+Math.sin(player.angle)*p.orb}
+ else if(player.flying){
+  player.vy+=330*dt;player.x+=player.vx*dt;player.y+=player.vy*dt;
+  for(const p of planets){
+   const dx=player.x-p.x,dy=player.y-p.y,dist=Math.hypot(dx,dy);
+   if(dist<p.r+player.radius+2){end();return}
+   if(p.hazard){const hx=p.x+Math.cos(p.hazang)*p.orb,hy=p.y+Math.sin(p.hazang)*p.orb;if(Math.hypot(player.x-hx,player.y-hy)<14){end();return}}
+   if(p.i>(player.lastPlanet||0)&&dist<p.orb+player.radius&&dist>p.r+player.radius){
+    player.orbit=p;player.flying=false;player.angle=Math.atan2(dy,dx);player.lastPlanet=p.i;score+=10;combo++;if(combo%3===0){score+=10;toast('COMBO BONUS!');sound(900,.2)}else sound(380+combo*35,.13);level=1+Math.floor(score/100);burst(player.x,player.y,p.pal[0],8);updateHud();break
+   }
+  }
+  if(player.y-camera>H+120||player.x<-80||player.x>W+80)end()
+ }
+ for(const g of gems){g.phase+=dt*3;if(!g.got&&Math.hypot(player.x-g.x,player.y-g.y)<22){g.got=true;score+=25;toast('+25 STARDUST');sound(1100,.2);burst(g.x,g.y,'#ffd166',16);updateHud()}}
+ const target=player.y-H*.58;if(target<camera)camera+=(target-camera)*Math.min(1,dt*5);
+ while(planets.length&&planets[planets.length-1].y>camera- H*.9){planets.push(makePlanet(planets.length,planets[planets.length-1]))}
+ planets=planets.filter(p=>p.y<camera+H+180||p===player.orbit);
+ gems=gems.filter(g=>g.y<camera+H+180&&!g.got);
+ for(let i=particles.length-1;i>=0;i--){let p=particles[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.97;p.vy*=.97;p.life-=dt*1.7;if(p.life<=0)particles.splice(i,1)}
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);let grad=ctx.createRadialGradient(W*.5,H*.35,10,W*.5,H*.5,H);grad.addColorStop(0,'#111936');grad.addColorStop(1,'#050711');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+ for(const s of stars){ctx.globalAlpha=s.a;ctx.fillStyle='#dffaff';ctx.beginPath();ctx.arc(s.x,(s.y+camera*.18)%H,s.r,0,6.28);ctx.fill()}ctx.globalAlpha=1;
+ ctx.save();ctx.translate(0,-camera);
+ for(const g of gems){ctx.save();ctx.translate(g.x,g.y);ctx.rotate(g.phase);ctx.shadowBlur=18;ctx.shadowColor='#ffd166';ctx.fillStyle='#ffd166';ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(7,0);ctx.lineTo(0,9);ctx.lineTo(-7,0);ctx.closePath();ctx.fill();ctx.restore()}
+ for(const p of planets){
+  ctx.save();ctx.shadowBlur=25;ctx.shadowColor=p.pal[0];ctx.fillStyle=p.pal[1];ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,6.28);ctx.fill();ctx.shadowBlur=0;
+  let gr=ctx.createRadialGradient(p.x-p.r*.35,p.y-p.r*.4,2,p.x,p.y,p.r);gr.addColorStop(0,'#ffffff');gr.addColorStop(.2,p.pal[0]);gr.addColorStop(1,p.pal[1]);ctx.fillStyle=gr;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,6.28);ctx.fill();
+  ctx.strokeStyle=p.pal[0]+'88';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,p.orb,0,6.28);ctx.stroke();
+  if(p.hazard){const hx=p.x+Math.cos(p.hazang)*p.orb,hy=p.y+Math.sin(p.hazang)*p.orb;ctx.shadowBlur=16;ctx.shadowColor='#ff315b';ctx.fillStyle='#ff315b';ctx.beginPath();ctx.arc(hx,hy,7,0,6.28);ctx.fill()}
+  ctx.restore()
+ }
+ for(const p of particles){ctx.globalAlpha=Math.max(0,p.life);ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,6.28);ctx.fill()}ctx.globalAlpha=1;
+ if(player.x){ctx.shadowBlur=22;ctx.shadowColor='#00f5ff';ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(player.x,player.y,9,0,6.28);ctx.fill();ctx.shadowBlur=0}
+ ctx.restore()
+}
+function loop(t){let dt=Math.min((t-last)/1000,.033)||0;last=t;if(mode==='play')update(dt);draw();requestAnimationFrame(loop)}
+reset();last=performance.now();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
